@@ -1,0 +1,58 @@
+services:
+
+  # ---------------------------------------------------------
+  # Database MySQL, otomatis ke-import dari sql/supplychain.sql
+  # saat pertama kali container dibuat.
+  # ---------------------------------------------------------
+  db:
+    image: mysql:8.0
+    command: --default-authentication-plugin=mysql_native_password
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: supplychain
+      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./supplychain/sql/supplychain.sql:/docker-entrypoint-initdb.d/01-supplychain.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ---------------------------------------------------------
+  # AI Copilot service: model ML + rule engine + Gemini (tool calling)
+  # ---------------------------------------------------------
+  ai-api:
+    build: ./scw_ai
+    restart: unless-stopped
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+    ports:
+      - "8000:8000"   # tetap dibuka ke host, biar bisa dites langsung dari browser (localhost:8000/docs)
+
+  # ---------------------------------------------------------
+  # Web app PHP (dashboard, login, AI Copilot UI, dll)
+  # ---------------------------------------------------------
+  web:
+    build: ./supplychain
+    restart: unless-stopped
+    volumes:
+      - ./supplychain:/var/www/html/supplychain
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: supplychain
+      DB_USER: root
+      DB_PASS: ""
+      AI_API_URL: http://ai-api:8000/chat
+    ports:
+      - "8080:80"     # akses web via http://localhost:8080/supplychain/pages/login.php
+    depends_on:
+      db:
+        condition: service_healthy
+      ai-api:
+        condition: service_started
+
+volumes:
+  db_data:
